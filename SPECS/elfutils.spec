@@ -4,23 +4,26 @@
 %{?scl:%{?scl_package:%scl_package elfutils}}
 
 Name: %{?scl_prefix}elfutils
-Summary: A collection of utilities and DSOs to handle ELF files and DWARF data
-Version: 0.176
-%global baserelease 6
+Version: 0.180
+%global baserelease 1
+Release: %{baserelease}%{?dist}
 URL: http://elfutils.org/
 %global source_url ftp://sourceware.org/pub/elfutils/%{version}/
-License: GPLv3+ and (GPLv2+ or LGPLv3+)
+License: GPLv3+ and (GPLv2+ or LGPLv3+) and GFDL
+Source: %{?source_url}elfutils-%{version}.tar.bz2
+Summary: A collection of utilities and DSOs to handle ELF files and DWARF data
 Group: Development/Tools
 
-Release: %{baserelease}%{?dist}
-
-%global provide_yama_scope	0
-
-# For DTS we never provide the default yama scope.
-
+# Needed for isa specific Provides and Requires.
 %global depsuffix %{?_isa}%{!?_isa:-%{_arch}}
 
-Source: %{?source_url}elfutils-%{version}.tar.bz2
+Requires: %{?scl_prefix}elfutils-libelf%{depsuffix} = %{version}-%{release}
+Requires: %{?scl_prefix}elfutils-libs%{depsuffix} = %{version}-%{release}
+%if 0%{?rhel} >= 8 || 0%{?fedora} >= 20
+Recommends: %{?scl_prefix}elfutils-debuginfod-client%{depsuffix} = %{version}-%{release}
+%else
+Requires: %{?scl_prefix}elfutils-debuginfod-client%{depsuffix} = %{version}-%{release}
+%endif
 
 # Libraries in Developer Toolset are linked in statically to allow
 # compiled binaries to run even when DTS is not installed.
@@ -31,32 +34,34 @@ Source4: libasm.so
 Source5: libelf.a
 Source6: libdw.a
 Source7: libasm.a
+Source8: libdebuginfod.so
+Source9: libdebuginfod.a
 
-# Patches
-Patch1: elfutils-0.176-gcc-pr88835.patch
-Patch2: elfutils-0.176-xlate-note.patch
-Patch3: elfutils-0.176-elf-update.patch
-Patch4: elfutils-0.176-strip-symbols-illformed.patch
-Patch5: elfutils-0.176-pt-gnu-prop.patch
-
-# DTS specific patches.
-Patch100: elfutils-0.176-dts.patch
-Patch101: elfutils-dts-libs-version.patch
-
-Requires: %{?scl_prefix}elfutils-libelf%{depsuffix} = %{version}-%{release}
-Requires: %{?scl_prefix}elfutils-libs%{depsuffix} = %{version}-%{release}
-
-BuildRequires: gettext
-BuildRequires: bison >= 1.875
-BuildRequires: flex >= 2.5.4a
-BuildRequires: bzip2
-BuildRequires: gcc >= 4.4
+BuildRequires: gcc
 # For libstdc++ demangle support
 BuildRequires: gcc-c++
 
-BuildRequires: zlib-devel >= 1.2.2.3
+BuildRequires: gettext
+BuildRequires: bison
+BuildRequires: flex
+
+# Compression support
+BuildRequires: zlib-devel
 BuildRequires: bzip2-devel
 BuildRequires: xz-devel
+
+# For debuginfod
+BuildRequires: pkgconfig(libmicrohttpd) >= 0.9.33
+BuildRequires: pkgconfig(libcurl) >= 7.29.0
+BuildRequires: pkgconfig(sqlite3) >= 3.7.17
+BuildRequires: pkgconfig(libarchive) >= 3.1.2
+
+# For tests need to bunzip2 test files.
+BuildRequires: bzip2
+# For the run-debuginfod-find.sh test case in %check for /usr/sbin/ss
+BuildRequires: iproute
+BuildRequires: bsdtar
+BuildRequires: curl
 
 # For DTS because the dts patch changes automake files.
 BuildRequires: autoconf automake
@@ -66,12 +71,14 @@ BuildRequires: autoconf automake
 %global _gnu %{nil}
 %global _program_prefix eu-
 
-# The lib[64]/elfutils directory contains the private ebl backend
-# libraries. They must not be exposed as global provides. We don't
-# need to filter the requires since they are only loaded with dlopen.
-%if 0%{?fedora} >= 15 || 0%{?rhel} >= 7
-%global __provides_exclude ^libebl_.*\\.so.*$
-%endif
+# For DTS we never provide the default yama scope.
+%global provide_yama_scope	0
+
+# Patches
+
+# DTS specific patches.
+Patch100: elfutils-0.180-dts.patch
+Patch101: elfutils-dts-libs-version.patch
 
 %description
 Elfutils is a collection of utilities, including stack (to show
@@ -80,7 +87,6 @@ backtraces), nm (for listing symbols from object files), size
 strip (for discarding symbols), readelf (to see the raw ELF file
 structures), elflint (to check for well-formed ELF files) and
 elfcompress (to compress or decompress ELF sections).
-
 
 %package libs
 Summary: Libraries to handle compiled objects
@@ -93,12 +99,18 @@ Requires: %{?scl_prefix}elfutils-libelf%{depsuffix} = %{version}-%{release}
 %if %{provide_yama_scope}
 Requires: default-yama-scope
 %endif
+%if 0%{?rhel} >= 8 || 0%{?fedora} >= 20
+Recommends: %{?scl_prefix}elfutils-debuginfod-client%{depsuffix} = %{version}-%{release}
+%else
+Requires: %{?scl_prefix}elfutils-debuginfod-client%{depsuffix} = %{version}-%{release}
+%endif
 
 %description libs
 The elfutils-libs package contains libraries which implement DWARF, ELF,
-and machine-specific ELF handling.  These libraries are used by the programs
-in the elfutils package.  The elfutils-devel package enables building
-other programs using these libraries.
+and machine-specific ELF handling and process introspection.  These
+libraries are used by the programs in the elfutils package.  The
+elfutils-devel package enables building other programs using these
+libraries.
 
 %package devel
 Summary: Development libraries to handle compiled objects
@@ -107,16 +119,18 @@ License: GPLv2+ or LGPLv3+
 %if 0%{!?_isa:1}
 Provides: %{?scl_prefix}elfutils-devel%{depsuffix} = %{version}-%{release}
 %endif
+Requires: %{?scl_prefix}elfutils-libs%{depsuffix} = %{version}-%{release}
 Requires: %{?scl_prefix}elfutils-libelf-devel%{depsuffix} = %{version}-%{release}
-Requires: zlib-devel >= 1.2.2.3
-Requires: bzip2-devel
-Requires: xz-devel
+%if 0%{?rhel} >= 8 || 0%{?fedora} >= 20
+Recommends: %{?scl_prefix}elfutils-debuginfod-client-devel%{depsuffix} = %{version}-%{release}
+%else
+Requires: %{?scl_prefix}elfutils-debuginfod-client-devel%{depsuffix} = %{version}-%{release}
+%endif
 
 %description devel
 The elfutils-devel package contains the libraries to create
-applications for handling compiled objects.  libebl provides some
-higher-level ELF access functionality.  libdw provides access to
-the DWARF debugging information.  libasm provides a programmable
+applications for handling compiled objects.  libdw provides access
+to the DWARF debugging information.  libasm provides a programmable
 assembler interface.
 
 %package libelf
@@ -140,6 +154,7 @@ License: GPLv2+ or LGPLv3+
 %if 0%{!?_isa:1}
 Provides: %{?scl_prefix}elfutils-libelf-devel%{depsuffix} = %{version}-%{release}
 %endif
+Requires: %{?scl_prefix}elfutils-libelf%{depsuffix} = %{version}-%{release}
 
 %description libelf-devel
 The elfutils-libelf-devel package contains the libraries to create
@@ -168,16 +183,51 @@ interprocess services, communication and introspection
 profiling) of processes.
 %endif
 
+%package debuginfod-client
+Summary: Library and command line client for build-id HTTP ELF/DWARF server
+License: GPLv3+ and (GPLv2+ or LGPLv3+)
+%if 0%{!?_isa:1}
+Provides: %{?scl_prefix}elfutils-debuginfod-client%{depsuffix} = %{version}-%{release}
+%endif
+
+%package debuginfod-client-devel
+Summary: Libraries and headers to build debuginfod client applications
+License: GPLv2+ or LGPLv3+
+%if 0%{!?_isa:1}
+Provides: %{?scl_prefix}elfutils-debuginfod-client-devel%{depsuffix} = %{version}-%{release}
+%endif
+Requires: %{?scl_prefix}elfutils-debuginfod-client%{depsuffix} = %{version}-%{release}
+
+%package debuginfod
+Summary: HTTP ELF/DWARF file server addressed by build-id
+License: GPLv3+
+Requires: %{?scl_prefix}elfutils-libs%{depsuffix} = %{version}-%{release}
+Requires: %{?scl_prefix}elfutils-libelf%{depsuffix} = %{version}-%{release}
+Requires: %{?scl_prefix}elfutils-debuginfod-client%{depsuffix} = %{version}-%{release}
+# To extract .deb files with a bsdtar (= libarchive) subshell
+Requires: bsdtar
+
+%description debuginfod-client
+The elfutils-debuginfod-client package contains shared libraries
+dynamically loaded from -ldw, which use a debuginfod service
+to look up debuginfo and associated data. Also includes a
+command-line frontend.
+
+%description debuginfod-client-devel
+The elfutils-debuginfod-client-devel package contains the libraries
+to create applications to use the debuginfod service.
+
+%description debuginfod
+The elfutils-debuginfod package contains the debuginfod binary
+and control files for a service that can provide ELF/DWARF
+files to remote clients, based on build-id identification.
+The ELF/DWARF file searching functions in libdwfl can query
+such servers to download those files on demand.
+
 %prep
 %setup -q -n elfutils-%{version}
 
 # Apply patches
-%patch1 -p1 -b .gcc-pr88835
-%patch2 -p1 -b .xlate-note
-%patch3 -p1 -b .elf-update
-%patch4 -p1 -b .strip-illformed
-%patch5 -p1 -b .pt-gnu-prop
-
 
 # DTS specific patches
 %patch100 -p1 -b .dts
@@ -198,21 +248,10 @@ find . -name \*.sh ! -perm -0100 -print | xargs chmod +x
 RPM_OPT_FLAGS="${RPM_OPT_FLAGS/-Wall/}"
 RPM_OPT_FLAGS="${RPM_OPT_FLAGS} -Wformat"
 
+
 trap 'cat config.log' EXIT
 %configure CFLAGS="$RPM_OPT_FLAGS -fexceptions"
 trap '' EXIT
-
-# Due to static bits, our dependencies are more complex than in plain
-# elfutils.  We need to build things in parts.
-make %{?_smp_mflags} -C lib V=1
-make %{?_smp_mflags} -C libdwfl V=1
-make %{?_smp_mflags} -C libdwelf V=1
-make %{?_smp_mflags} -C libdw libdw_pic.a libdw.a V=1
-make %{?_smp_mflags} -C libcpu V=1
-make %{?_smp_mflags} -C libebl V=1
-make %{?_smp_mflags} -C backends libebl_static_pic.a V=1
-make %{?_smp_mflags} -C libelf V=1
-make %{?_smp_mflags} -C libdw V=1
 make %{?_smp_mflags} V=1
 
 %install
@@ -220,10 +259,6 @@ rm -rf ${RPM_BUILD_ROOT}
 make -s install DESTDIR=${RPM_BUILD_ROOT}
 
 chmod +x ${RPM_BUILD_ROOT}%{_prefix}/%{_lib}/lib*.so*
-chmod +x ${RPM_BUILD_ROOT}%{_prefix}/%{_lib}/elfutils/lib*.so*
-
-ls -ls $RPM_BUILD_ROOT%{_libdir}/lib{elf,dw,asm}.so
-rm -f $RPM_BUILD_ROOT%{_libdir}/lib{elf,dw,asm}.so
 
 # Rename static archives to *.ar, so that brp-strip-static-archive
 # doesn't find them.  We still want debuginfo for other files, so we
@@ -232,8 +267,11 @@ rm -f $RPM_BUILD_ROOT%{_libdir}/lib{elf,dw,asm}.so
 # in the .ar files.
 find $RPM_BUILD_ROOT%{_libdir}/ -name '*.a' -exec mv -v {} {}r \;
 
+ls -ls $RPM_BUILD_ROOT%{_libdir}/lib{elf,dw,asm,debuginfod}.so
+rm -f $RPM_BUILD_ROOT%{_libdir}/lib{elf,dw,asm,debuginfod}.so
 install -p -m 644 %{SOURCE2} %{SOURCE3} %{SOURCE4} \
-	%{SOURCE5} %{SOURCE6} %{SOURCE7} $RPM_BUILD_ROOT%{_libdir}/
+	%{SOURCE5} %{SOURCE6} %{SOURCE7} %{SOURCE8} %{SOURCE9} \
+	$RPM_BUILD_ROOT%{_libdir}/
 
 %find_lang elfutils
 
@@ -243,7 +281,7 @@ install -Dm0644 config/10-default-yama-scope.conf ${RPM_BUILD_ROOT}%{_sysctldir}
 
 %check
 # Record some build root versions in build.log
-uname -r; rpm -q glibc
+uname -r; rpm -q binutils gcc glibc
 
 make -s %{?_smp_mflags} check || (cat tests/test-suite.log; false)
 
@@ -252,11 +290,14 @@ make -s %{?_smp_mflags} check || (cat tests/test-suite.log; false)
 %if 0%{?ldconfig_scriptlets:1}
 %ldconfig_scriptlets libs
 %ldconfig_scriptlets libelf
+%ldconfig_scriptlets debuginfod-client
 %else
 %post libs -p /sbin/ldconfig
 %postun libs -p /sbin/ldconfig
 %post libelf -p /sbin/ldconfig
 %postun libelf -p /sbin/ldconfig
+%post debuginfod-client -p /sbin/ldconfig
+%postun debuginfod-client -p /sbin/ldconfig
 %endif
 
 %if %{provide_yama_scope}
@@ -271,13 +312,16 @@ fi
 %files
 %defattr(-,root,root)
 %{!?_licensedir:%global license %%doc}
-%license COPYING COPYING-GPLV2 COPYING-LGPLV3
+%license COPYING COPYING-GPLV2 COPYING-LGPLV3 doc/COPYING-GFDL
 %doc README TODO CONTRIBUTING
 %{_bindir}/eu-addr2line
 %{_bindir}/eu-ar
+%{_bindir}/eu-elfclassify
 %{_bindir}/eu-elfcmp
+%{_bindir}/eu-elfcompress
 %{_bindir}/eu-elflint
 %{_bindir}/eu-findtextrel
+%{_bindir}/eu-make-debug-archive
 %{_bindir}/eu-nm
 %{_bindir}/eu-objdump
 %{_bindir}/eu-ranlib
@@ -287,19 +331,16 @@ fi
 %{_bindir}/eu-strings
 %{_bindir}/eu-strip
 %{_bindir}/eu-unstrip
-%{_bindir}/eu-make-debug-archive
-%{_bindir}/eu-elfcompress
+%{_mandir}/man1/eu-*.1*
 
 %files libs
 %defattr(-,root,root)
 %{!?_licensedir:%global license %%doc}
 %license COPYING-GPLV2 COPYING-LGPLV3
 %{_libdir}/libasm-%{version}.so
-%{_libdir}/libasm.so.*
 %{_libdir}/libdw-%{version}.so
+%{_libdir}/libasm.so.*
 %{_libdir}/libdw.so.*
-%dir %{_libdir}/elfutils
-%{_libdir}/elfutils/lib*.so
 
 %files devel
 %defattr(-,root,root)
@@ -308,21 +349,17 @@ fi
 %{_includedir}/elfutils/elf-knowledge.h
 %{_includedir}/elfutils/known-dwarf.h
 %{_includedir}/elfutils/libasm.h
-%{_includedir}/elfutils/libebl.h
 %{_includedir}/elfutils/libdw.h
 %{_includedir}/elfutils/libdwfl.h
 %{_includedir}/elfutils/libdwelf.h
 %{_includedir}/elfutils/version.h
-%{_libdir}/libebl.ar
 %{_libdir}/libasm.so
-%{_libdir}/libasm.a
-%{_libdir}/libasm.ar
 %{_libdir}/libdw.so
-%{_libdir}/libdw.a
-%{_libdir}/libdw.ar
-%{_libdir}/libebl_static_pic.ar
-%{_libdir}/libcpu_static_pic.ar
 %{_libdir}/pkgconfig/libdw.pc
+%{_libdir}/libdw.a
+%{_libdir}/libasm.a
+%{_libdir}/libdw.ar
+%{_libdir}/libasm.ar
 
 %files -f elfutils.lang libelf
 %defattr(-,root,root)
@@ -337,9 +374,10 @@ fi
 %{_includedir}/gelf.h
 %{_includedir}/nlist.h
 %{_libdir}/libelf.so
+%{_libdir}/pkgconfig/libelf.pc
+%{_mandir}/man3/elf_*.3*
 %{_libdir}/libelf.a
 %{_libdir}/libelf.ar
-%{_libdir}/pkgconfig/libelf.pc
 
 %if %{provide_yama_scope}
 %files default-yama-scope
@@ -347,8 +385,59 @@ fi
 %{_sysctldir}/10-default-yama-scope.conf
 %endif
 
+%files debuginfod-client
+%defattr(-,root,root)
+%{_libdir}/libdebuginfod-%{version}.so
+%{_libdir}/libdebuginfod.so.*
+%{_bindir}/debuginfod-find
+%{_mandir}/man1/debuginfod-find.1*
+
+%files debuginfod-client-devel
+%defattr(-,root,root)
+%{_libdir}/pkgconfig/libdebuginfod.pc
+%{_mandir}/man3/debuginfod_*.3*
+%{_includedir}/elfutils/debuginfod.h
+%{_libdir}/libdebuginfod.so
+%{_libdir}/libdebuginfod.a
+%{_libdir}/libdebuginfod.ar
+
+%files debuginfod
+%defattr(-,root,root)
+%{_bindir}/debuginfod
+%{_mandir}/man8/debuginfod.8*
+
+
 %changelog
-* Wed May 28 2020 Mark Wielaard <mjw@redhat.com> - 0.176-6
+* Thu Jun 11 2020 Mark Wielaard <mjw@redhat.com> - 0.180-1
+- New upstream release.
+
+* Wed Jun 10 2020 Mark Wielaard <mjw@redhat.com> - 0.178-1
+- New upstream release.
+  - debuginfod: New server, client tool and library to index and fetch
+                ELF/DWARF files addressed by build-id through HTTP.
+  - doc: There are now some manual pages for functions and tools.
+  - backends: The libebl libraries are no longer dynamically loaded
+              through dlopen, but are now compiled into libdw.so directly.
+  - readelf: -n, --notes now takes an optional "SECTION" argument.
+             -p and -x now also handle section numbers.
+             New option --dyn-sym to show just the dynamic symbol table.
+  - libdw: Abbrevs and DIEs can now be read concurrently by multiple
+           threads through the same Dwarf handle.
+  - libdwfl: Will try to use debuginfod when installed as fallback to
+             retrieve ELF and DWARF debug data files by build-id.
+
+* Tue Jun  9 2020 Mark Wielaard <mjw@redhat.com> - 0.177-1
+- New upstream release.
+  - elfclassify: New tool to analyze ELF objects.
+  - readelf: Print DW_AT_data_member_location as decimal offset.
+             Decode DW_AT_discr_list block attributes.
+  - libdw: Add DW_AT_GNU_numerator, DW_AT_GNU_denominator and DW_AT_GNU_bias.
+  - libdwelf: Add dwelf_elf_e_machine_string.
+              dwelf_elf_begin now only returns NULL when there is an error
+              reading or decompressing a file. If the file is not an ELF file
+              an ELF handle of type ELF_K_NONE is returned.
+
+* Wed May 27 2020 Mark Wielaard <mjw@redhat.com> - 0.176-6
 - Add elfutils-0.176-pt-gnu-prop.patch
 
 * Fri Jul  5 2019 Mark Wielaard <mjw@redhat.com> - 0.176-5
