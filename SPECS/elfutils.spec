@@ -4,8 +4,8 @@
 %{?scl:%{?scl_package:%scl_package elfutils}}
 
 Name: %{?scl_prefix}elfutils
-Version: 0.180
-%global baserelease 1
+Version: 0.182
+%global baserelease 3
 Release: %{baserelease}%{?dist}
 URL: http://elfutils.org/
 %global source_url ftp://sourceware.org/pub/elfutils/%{version}/
@@ -49,6 +49,7 @@ BuildRequires: flex
 BuildRequires: zlib-devel
 BuildRequires: bzip2-devel
 BuildRequires: xz-devel
+BuildRequires: libzstd-devel
 
 # For debuginfod
 BuildRequires: pkgconfig(libmicrohttpd) >= 0.9.33
@@ -58,7 +59,8 @@ BuildRequires: pkgconfig(libarchive) >= 3.1.2
 
 # For tests need to bunzip2 test files.
 BuildRequires: bzip2
-# For the run-debuginfod-find.sh test case in %check for /usr/sbin/ss
+BuildRequires: zstd
+# For the run-debuginfod-find.sh test case in %%check for /usr/sbin/ss
 BuildRequires: iproute
 BuildRequires: bsdtar
 BuildRequires: curl
@@ -76,8 +78,10 @@ BuildRequires: autoconf automake
 
 # Patches
 
+Patch1: elfutils-0.182-debuginfod-test-fix.patch
+
 # DTS specific patches.
-Patch100: elfutils-0.180-dts.patch
+Patch100: elfutils-0.182-dts.patch
 Patch101: elfutils-dts-libs-version.patch
 
 %description
@@ -100,9 +104,9 @@ Requires: %{?scl_prefix}elfutils-libelf%{depsuffix} = %{version}-%{release}
 Requires: default-yama-scope
 %endif
 %if 0%{?rhel} >= 8 || 0%{?fedora} >= 20
-Recommends: %{?scl_prefix}elfutils-debuginfod-client%{depsuffix} = %{version}-%{release}
-%else
 Requires: %{?scl_prefix}elfutils-debuginfod-client%{depsuffix} = %{version}-%{release}
+%else
+Recommends: %{?scl_prefix}elfutils-debuginfod-client%{depsuffix} = %{version}-%{release}
 %endif
 
 %description libs
@@ -122,10 +126,15 @@ Provides: %{?scl_prefix}elfutils-devel%{depsuffix} = %{version}-%{release}
 Requires: %{?scl_prefix}elfutils-libs%{depsuffix} = %{version}-%{release}
 Requires: %{?scl_prefix}elfutils-libelf-devel%{depsuffix} = %{version}-%{release}
 %if 0%{?rhel} >= 8 || 0%{?fedora} >= 20
-Recommends: %{?scl_prefix}elfutils-debuginfod-client-devel%{depsuffix} = %{version}-%{release}
-%else
 Requires: %{?scl_prefix}elfutils-debuginfod-client-devel%{depsuffix} = %{version}-%{release}
+%else
+Recommends: %{?scl_prefix}elfutils-debuginfod-client-devel%{depsuffix} = %{version}-%{release}
 %endif
+# For DTS explicitly require compression -devel packages
+Requires: zlib-devel
+Requires: bzip2-devel
+Requires: xz-devel
+Requires: libzstd-devel
 
 %description devel
 The elfutils-devel package contains the libraries to create
@@ -155,6 +164,8 @@ License: GPLv2+ or LGPLv3+
 Provides: %{?scl_prefix}elfutils-libelf-devel%{depsuffix} = %{version}-%{release}
 %endif
 Requires: %{?scl_prefix}elfutils-libelf%{depsuffix} = %{version}-%{release}
+# For DTS explicitly require zlib-devel
+Requires: zlib-devel
 
 %description libelf-devel
 The elfutils-libelf-devel package contains the libraries to create
@@ -197,6 +208,8 @@ License: GPLv2+ or LGPLv3+
 Provides: %{?scl_prefix}elfutils-debuginfod-client-devel%{depsuffix} = %{version}-%{release}
 %endif
 Requires: %{?scl_prefix}elfutils-debuginfod-client%{depsuffix} = %{version}-%{release}
+# For DTS explicitly require curl-devel to get libcurl.so
+Requires: pkgconfig(libcurl) >= 7.29.0
 
 %package debuginfod
 Summary: HTTP ELF/DWARF file server addressed by build-id
@@ -229,6 +242,8 @@ such servers to download those files on demand.
 
 # Apply patches
 
+%patch1 -p1 -b .debuginfod_test_fix
+
 # DTS specific patches
 %patch100 -p1 -b .dts
 %patch101 -p1 -b .versions
@@ -252,13 +267,17 @@ RPM_OPT_FLAGS="${RPM_OPT_FLAGS} -Wformat"
 trap 'cat config.log' EXIT
 %configure CFLAGS="$RPM_OPT_FLAGS -fexceptions"
 trap '' EXIT
-make %{?_smp_mflags} V=1
+%make_build V=1
 
 %install
 rm -rf ${RPM_BUILD_ROOT}
-make -s install DESTDIR=${RPM_BUILD_ROOT}
+%make_install
 
 chmod +x ${RPM_BUILD_ROOT}%{_prefix}/%{_lib}/lib*.so*
+
+# We don't have standard DEBUGINFOD_URLS yet.
+rm ${RPM_BUILD_ROOT}%{_sysconfdir}/profile.d/debuginfod.sh
+rm ${RPM_BUILD_ROOT}%{_sysconfdir}/profile.d/debuginfod.csh
 
 # Rename static archives to *.ar, so that brp-strip-static-archive
 # doesn't find them.  We still want debuginfo for other files, so we
@@ -283,7 +302,7 @@ install -Dm0644 config/10-default-yama-scope.conf ${RPM_BUILD_ROOT}%{_sysctldir}
 # Record some build root versions in build.log
 uname -r; rpm -q binutils gcc glibc
 
-make -s %{?_smp_mflags} check || (cat tests/test-suite.log; false)
+%make_build -s check || (cat tests/test-suite.log; false)
 
 # Only the latest Fedora and EPEL have these scriptlets,
 # older Fedora and plain RHEL don't.
@@ -408,6 +427,25 @@ fi
 
 
 %changelog
+* Wed Nov 11 2020 Mark Wielaard <mjw@redhat.com> - 0.182-3
+- Add -lzstd to libdw.so linker script.
+
+* Mon Nov  2 2020 Mark Wielaard <mjw@redhat.com> - 0.182-2
+- Add elfutils-0.182-debuginfod-test-fix.patch.
+
+* Mon Nov  2 2020 Mark Wielaard <mjw@redhat.com> - 0.182-1
+- Upgrade to upstream 0.182
+  - backends: Support for tilegx has been removed.
+  - config: New /etc/profile.d files to provide default $DEBUGINFOD_URLS.
+  - debuginfod: More efficient package traversal, tolerate various
+    errors during scanning, grooming progress is more visible and
+    interruptible, more prometheus metrics.
+  - debuginfod-client: Now supports compressed (kernel) ELF images.
+  - libdwfl: Add ZSTD compression support.
+
+* Mon Nov  2 2020 Mark Wielaard <mjw@redhat.com> - 0.180-2
+- Add Requires for -devel packages (#1873413)
+
 * Thu Jun 11 2020 Mark Wielaard <mjw@redhat.com> - 0.180-1
 - New upstream release.
 
