@@ -5,7 +5,7 @@
 
 Name: %{?scl_prefix}elfutils
 Version: 0.182
-%global baserelease 3
+%global baserelease 5
 Release: %{baserelease}%{?dist}
 URL: http://elfutils.org/
 %global source_url ftp://sourceware.org/pub/elfutils/%{version}/
@@ -75,6 +75,16 @@ BuildRequires: autoconf automake
 
 # For DTS we never provide the default yama scope.
 %global provide_yama_scope	0
+
+# Are we building for a Software Collection?
+%{?scl:%global is_scl 1}
+%{!?scl:%global is_scl 0}
+
+# Remove any pkgconfig provides for SCL devel packages.
+# These should only be provided by the base packages.
+%if %{is_scl}
+%define __provides_exclude_from ^%{_libdir}/pkgconfig/.*.pc$
+%endif
 
 # Patches
 
@@ -427,6 +437,12 @@ fi
 
 
 %changelog
+* Thu Jul 29 2021 Mark Wielaard <mjw@redhat.com> - 0.182-5
+- Use __provides_exclude_from instead of filter_from_provides
+
+* Thu Jun 29 2021 Mark Wielaard <mjw@redhat.com> - 0.182-4
+- Filter out pkgconfig provides
+
 * Wed Nov 11 2020 Mark Wielaard <mjw@redhat.com> - 0.182-3
 - Add -lzstd to libdw.so linker script.
 
